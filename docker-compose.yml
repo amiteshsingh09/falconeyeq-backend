@@ -1,0 +1,206 @@
+version: "3.9"
+
+services:
+
+  # ── PostgreSQL ──────────────────────────────────────────────────────────────
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aml_user
+      POSTGRES_PASSWORD: aml_pass
+      POSTGRES_DB: aml_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aml_user -d aml_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis ───────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── FastAPI ─────────────────────────────────────────────────────────────────
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./app/ml/models:/app/app/ml/models
+
+  # ── INGESTION WORKERS ───────────────────────────────────────────────────────
+  # Handles post-webhook bulk processing (customer ID resolution).
+  # 2 workers × 4 concurrency = 8 parallel batch processors.
+  # Each processes 1 batch (up to 1000 txns) at a time.
+  worker_ingestion_1:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    command: >
+      celery -A app.celery_app worker
+      --queues=ingestion
+      --concurrency=4
+      --loglevel=info
+      --hostname=ingestion@worker1
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./app/ml/models:/app/app/ml/models
+
+  worker_ingestion_2:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    command: >
+      celery -A app.celery_app worker
+      --queues=ingestion
+      --concurrency=4
+      --loglevel=info
+      --hostname=ingestion@worker2
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./app/ml/models:/app/app/ml/models
+
+  # ── SCORING WORKERS ─────────────────────────────────────────────────────────
+  # Nightly ML batch scoring. XGBoost + Isolation Forest.
+  # Low concurrency (2) per worker because ML models need RAM.
+  # 2 workers × 2 concurrency = 4 parallel scoring slots.
+  worker_scoring_1:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    command: >
+      celery -A app.celery_app worker
+      --queues=scoring
+      --concurrency=2
+      --loglevel=info
+      --hostname=scoring@worker1
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./app/ml/models:/app/app/ml/models
+    deploy:
+      resources:
+        limits:
+          memory: 4G    # XGBoost model loaded into RAM once, reused for all scoring
+
+  worker_scoring_2:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    command: >
+      celery -A app.celery_app worker
+      --queues=scoring
+      --concurrency=2
+      --loglevel=info
+      --hostname=scoring@worker2
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./app/ml/models:/app/app/ml/models
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+
+  # ── SUMMARIZE WORKER ────────────────────────────────────────────────────────
+  # Nightly aggregation: daily → weekly → monthly → risk_profile.
+  # Single worker is enough (these are sequential DB aggregations).
+  worker_summarize:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    command: >
+      celery -A app.celery_app worker
+      --queues=summarize
+      --concurrency=4
+      --loglevel=info
+      --hostname=summarize@worker1
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # ── RETRY MONITOR WORKER ────────────────────────────────────────────────────
+  # Picks up FAILED/RETRYING batches every 2 minutes and re-queues them.
+  worker_retry:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    command: >
+      celery -A app.celery_app worker
+      --queues=retry,alerts,partitions,default
+      --concurrency=2
+      --loglevel=info
+      --hostname=retry@worker1
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # ── CELERY BEAT (Cron Scheduler) ────────────────────────────────────────────
+  celery_beat:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    command: celery -A app.celery_app beat --loglevel=info
+    depends_on:
+      - redis
+
+  # ── FLOWER (Monitoring UI) ──────────────────────────────────────────────────
+  flower:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    command: >
+      celery -A app.celery_app flower
+      --port=5555
+      --persistent=True
+      --db=/flower/flower.db
+    ports:
+      - "5555:5555"
+    volumes:
+      - flower_data:/flower
+    depends_on:
+      - redis
+
+volumes:
+  postgres_data:
+  redis_data:
+  flower_data:

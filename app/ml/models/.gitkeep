@@ -1,0 +1,2 @@
+# Place xgboost_v2.pkl and isolation_forest_v2.pkl here after training.
+# Train using: scripts/train_models.py

@@ -1,0 +1,49 @@
+# Web framework
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+python-multipart==0.0.12
+
+# Database
+asyncpg==0.30.0
+sqlalchemy[asyncio]==2.0.36
+alembic==1.14.0
+psycopg2-binary==2.9.10
+
+# Cache / Queue
+redis==5.2.1
+celery==5.4.0
+
+# Auth
+python-jose[cryptography]==3.3.0
+bcrypt==4.2.1
+pyotp==2.9.0
+qrcode[pil]==7.4.2
+
+# ML  — versions with Python 3.14 pre-built wheels
+numpy==2.2.5
+pandas==2.2.3
+scikit-learn==1.6.1
+xgboost==2.1.4
+shap==0.47.2
+joblib==1.4.2
+
+# HTTP / Cloud
+httpx==0.28.1
+boto3==1.35.95
+
+# Validation / Utils
+pydantic==2.10.3
+pydantic-settings==2.7.0
+python-dotenv==1.0.1
+cryptography==44.0.0
+lxml==5.3.0
+
+# Anthropic SDK (SAR narrative generation)
+anthropic==0.40.0
+
+# Monitoring / Logging
+structlog==24.4.0
+
+# Testing
+pytest==8.3.4
+pytest-asyncio==0.24.0
